@@ -1,7 +1,7 @@
 [package]
-name = "codecrafters-redis"
+name = "redis"
 version = "0.1.0"
-authors = ["Codecrafters <hello@codecrafters.io>"]
+authors = ["tonymac129"]
 edition = "2024"
 
 [dependencies]
