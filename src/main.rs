@@ -47,7 +47,11 @@ fn parse_command(buf: &[u8]) -> Option<Vec<String>> {
         let s: usize = parts.next()?.strip_prefix('$')?.parse().unwrap();
         println!("The size of element {} in the command is {s}", i + 1);
         let content: String = parts.next()?.parse().unwrap();
-        commands.push(content.to_uppercase());
+        commands.push(if i == 0 {
+            content.to_uppercase()
+        } else {
+            content
+        });
     }
     Some(commands)
 }
