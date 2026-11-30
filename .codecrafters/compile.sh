@@ -8,4 +8,4 @@
 
 set -e # Exit on failure
 
-cargo build --release --target-dir=/tmp/redis --manifest-path Cargo.toml
+cargo build --release --target-dir=/tmp/rudis --manifest-path Cargo.toml

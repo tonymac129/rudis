@@ -189,22 +189,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "redis"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "bytes",
- "thiserror",
- "tokio",
-]
-
-[[package]]
 name = "redox_syscall"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c82cf8cff14456045f55ec4241383baeff27af886adb72ffb2162f99911de0fd"
 dependencies = [
  "bitflags",
+]
+
+[[package]]
+name = "rudis"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]
