@@ -39,10 +39,9 @@ fn parse_command(buf: &[u8]) -> Option<Vec<String>> {
     let size: usize = parts.next()?.strip_prefix('*')?.parse().unwrap();
     let mut commands: Vec<String> = Vec::new();
     for i in 0..size {
-        let mut element = parts.next()?.split("\r\n");
-        let s: usize = element.next()?.strip_prefix('$')?.parse().unwrap();
+        let s: usize = parts.next()?.strip_prefix('$')?.parse().unwrap();
         println!("The size of element {} in the command is {s}", i + 1);
-        let content: String = element.next()?.parse().unwrap();
+        let content: String = parts.next()?.parse().unwrap();
         commands.push(content);
     }
     Some(commands)
