@@ -22,7 +22,12 @@ async fn main() {
                         }
                         let command = parse_command(&buf).unwrap();
                         println!("{:?}", command);
-                        stream.write_all(b"+PONG\r\n").await.unwrap();
+                        if command[0] == "ECHO" {
+                            let res = format!("${}\r\n{}\r\n", command[1].len(), command[1]);
+                            stream.write_all(res.as_bytes()).await.unwrap();
+                        } else if command[0] == "PING" {
+                            stream.write_all(b"+PONG\r\n").await.unwrap();
+                        }
                     }
                 });
             }
@@ -42,7 +47,7 @@ fn parse_command(buf: &[u8]) -> Option<Vec<String>> {
         let s: usize = parts.next()?.strip_prefix('$')?.parse().unwrap();
         println!("The size of element {} in the command is {s}", i + 1);
         let content: String = parts.next()?.parse().unwrap();
-        commands.push(content);
+        commands.push(content.to_uppercase());
     }
     Some(commands)
 }
