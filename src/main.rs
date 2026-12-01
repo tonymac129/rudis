@@ -92,7 +92,9 @@ async fn main() {
                                             expiry: None,
                                         });
                                     if let Data::List(list) = &mut entry.content {
-                                        list.push(command[2].clone());
+                                        for i in 2..command.len() {
+                                            list.push(command[i].clone());
+                                        }
                                         format!(":{}\r\n", { list.len() })
                                     } else {
                                         String::from("-WRONG TYPE\r\n")
