@@ -1,3 +1,4 @@
+use std::cmp;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -98,6 +99,31 @@ async fn main() {
                                         format!(":{}\r\n", { list.len() })
                                     } else {
                                         String::from("-WRONG TYPE\r\n")
+                                    }
+                                };
+                                stream.write_all(res.as_bytes()).await.unwrap();
+                            }
+                            "LRANGE" => {
+                                let res = {
+                                    let existing = data.lock().unwrap();
+                                    if let Data::List(list) =
+                                        &existing.get(&command[1]).unwrap().content
+                                    {
+                                        let start: u8 = command[2].parse().unwrap();
+                                        let end: u8 = command[3].parse().unwrap();
+                                        let len = u8::try_from(list.len()).unwrap();
+                                        if start <= end && start < len {
+                                            let mut arr =
+                                                format!("*{}\r\n", cmp::min(end + 1, len) - start);
+                                            for i in start..cmp::min(end + 1, len) {
+                                                arr += &return_string(list[i as usize].as_str());
+                                            }
+                                            arr
+                                        } else {
+                                            String::from("*0\r\n")
+                                        }
+                                    } else {
+                                        String::from("*0\r\n")
                                     }
                                 };
                                 stream.write_all(res.as_bytes()).await.unwrap();
