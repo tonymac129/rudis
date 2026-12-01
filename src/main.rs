@@ -106,19 +106,24 @@ async fn main() {
                             "LRANGE" => {
                                 let res = {
                                     let existing = data.lock().unwrap();
-                                    if let Data::List(list) =
-                                        &existing.get(&command[1]).unwrap().content
-                                    {
-                                        let start: u8 = command[2].parse().unwrap();
-                                        let end: u8 = command[3].parse().unwrap();
-                                        let len = u8::try_from(list.len()).unwrap();
-                                        if start <= end && start < len {
-                                            let mut arr =
-                                                format!("*{}\r\n", cmp::min(end + 1, len) - start);
-                                            for i in start..cmp::min(end + 1, len) {
-                                                arr += &return_string(list[i as usize].as_str());
+                                    if let Some(d) = &existing.get(&command[1]) {
+                                        if let Data::List(list) = &d.content {
+                                            let start: u8 = command[2].parse().unwrap();
+                                            let end: u8 = command[3].parse().unwrap();
+                                            let len = u8::try_from(list.len()).unwrap();
+                                            if start <= end && start < len {
+                                                let mut arr = format!(
+                                                    "*{}\r\n",
+                                                    cmp::min(end + 1, len) - start
+                                                );
+                                                for i in start..cmp::min(end + 1, len) {
+                                                    arr +=
+                                                        &return_string(list[i as usize].as_str());
+                                                }
+                                                arr
+                                            } else {
+                                                String::from("*0\r\n")
                                             }
-                                            arr
                                         } else {
                                             String::from("*0\r\n")
                                         }
