@@ -1,11 +1,21 @@
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
+#[derive(Clone)]
+struct Value {
+    content: String,
+    expiry: Option<Instant>,
+}
+
 #[tokio::main]
 async fn main() {
     let listener = TcpListener::bind("127.0.0.1:6379").await.unwrap();
+
+    let data = Arc::new(Mutex::new(HashMap::new()));
 
     println!("Rudis listening on port 6379");
 
@@ -15,8 +25,8 @@ async fn main() {
         match stream {
             Ok((mut stream, _)) => {
                 println!("New connection: {:?}", &stream.peer_addr().unwrap());
+                let data = Arc::clone(&data);
                 tokio::spawn(async move {
-                    let mut data = HashMap::new();
                     let mut buf = [0; 512];
                     loop {
                         let bytes_read = stream.read(&mut buf).await.unwrap();
@@ -27,16 +37,43 @@ async fn main() {
                         println!("{:?}", command);
                         match command[0].as_str() {
                             "SET" => {
-                                data.insert(command[1].clone(), command[2].clone());
+                                let mut val = Value {
+                                    content: command[2].clone(),
+                                    expiry: None,
+                                };
+                                if let Some(option) = command.get(3) {
+                                    if option.to_uppercase() == "PX" {
+                                        val.expiry = Some(
+                                            Instant::now()
+                                                + Duration::from_millis(
+                                                    command[4].parse().unwrap(),
+                                                ),
+                                        );
+                                    }
+                                }
+                                data.lock().unwrap().insert(command[1].clone(), val);
                                 stream.write_all(b"+OK\r\n").await.unwrap();
                             }
                             "GET" => {
-                                stream
-                                    .write_all(
-                                        return_string(data.get(&command[1]).unwrap()).as_bytes(),
-                                    )
-                                    .await
-                                    .unwrap();
+                                let val = data.lock().unwrap().get(&command[1]).cloned();
+                                let res = match &val {
+                                    Some(v) => {
+                                        let parsed = return_string(&v.content);
+                                        match v.expiry {
+                                            Some(i) => {
+                                                if Instant::now() > i {
+                                                    String::from("$-1\r\n")
+                                                } else {
+                                                    parsed
+                                                }
+                                            }
+                                            None => parsed,
+                                        }
+                                    }
+                                    None => String::from("$-1\r\n"),
+                                };
+                                println!("The value is: {}", val.unwrap().content);
+                                stream.write_all(res.as_bytes()).await.unwrap();
                             }
                             "ECHO" => {
                                 stream
