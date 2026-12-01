@@ -6,8 +6,14 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 #[derive(Clone)]
+enum Data {
+    Str(String),
+    List(Vec<String>),
+}
+
+#[derive(Clone)]
 struct Value {
-    content: String,
+    content: Data,
     expiry: Option<Instant>,
 }
 
@@ -38,7 +44,7 @@ async fn main() {
                         match command[0].as_str() {
                             "SET" => {
                                 let mut val = Value {
-                                    content: command[2].clone(),
+                                    content: Data::Str(command[2].clone()),
                                     expiry: None,
                                 };
                                 if let Some(option) = command.get(3) {
@@ -57,22 +63,41 @@ async fn main() {
                             "GET" => {
                                 let val = data.lock().unwrap().get(&command[1]).cloned();
                                 let res = match &val {
-                                    Some(v) => {
-                                        let parsed = return_string(&v.content);
-                                        match v.expiry {
-                                            Some(i) => {
-                                                if Instant::now() > i {
-                                                    String::from("$-1\r\n")
-                                                } else {
-                                                    parsed
+                                    Some(v) => match &v.content {
+                                        Data::Str(c) => {
+                                            let parsed = return_string(&c);
+                                            match v.expiry {
+                                                Some(i) => {
+                                                    if Instant::now() > i {
+                                                        String::from("$-1\r\n")
+                                                    } else {
+                                                        parsed
+                                                    }
                                                 }
+                                                None => parsed,
                                             }
-                                            None => parsed,
                                         }
-                                    }
+                                        _ => String::from("$-1\r\n"),
+                                    },
                                     None => String::from("$-1\r\n"),
                                 };
-                                println!("The value is: {}", val.unwrap().content);
+                                stream.write_all(res.as_bytes()).await.unwrap();
+                            }
+                            "RPUSH" => {
+                                let res = {
+                                    let mut existing = data.lock().unwrap();
+                                    let entry =
+                                        existing.entry(command[1].clone()).or_insert(Value {
+                                            content: Data::List(vec![]),
+                                            expiry: None,
+                                        });
+                                    if let Data::List(list) = &mut entry.content {
+                                        list.push(command[2].clone());
+                                        format!(":{}\r\n", { list.len() })
+                                    } else {
+                                        String::from("-WRONG TYPE\r\n")
+                                    }
+                                };
                                 stream.write_all(res.as_bytes()).await.unwrap();
                             }
                             "ECHO" => {
