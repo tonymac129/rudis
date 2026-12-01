@@ -1,6 +1,6 @@
 use std::cmp;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -87,19 +87,14 @@ async fn main() {
                             "RPUSH" => {
                                 let res = {
                                     let mut existing = data.lock().unwrap();
-                                    let entry =
-                                        existing.entry(command[1].clone()).or_insert(Value {
-                                            content: Data::List(vec![]),
-                                            expiry: None,
-                                        });
-                                    if let Data::List(list) = &mut entry.content {
-                                        for i in 2..command.len() {
-                                            list.push(command[i].clone());
-                                        }
-                                        format!(":{}\r\n", { list.len() })
-                                    } else {
-                                        String::from("-WRONG TYPE\r\n")
-                                    }
+                                    add_to_list(&mut existing, &command, false)
+                                };
+                                stream.write_all(res.as_bytes()).await.unwrap();
+                            }
+                            "LPUSH" => {
+                                let res = {
+                                    let mut existing = data.lock().unwrap();
+                                    add_to_list(&mut existing, &command, true)
                                 };
                                 stream.write_all(res.as_bytes()).await.unwrap();
                             }
@@ -189,5 +184,28 @@ fn parse_index(val: i8, len: i8, zero: bool) -> i8 {
         len + val
     } else {
         val
+    }
+}
+
+fn add_to_list(
+    existing: &mut MutexGuard<HashMap<String, Value>>,
+    command: &Vec<String>,
+    append: bool,
+) -> String {
+    let entry = existing.entry(command[1].clone()).or_insert(Value {
+        content: Data::List(vec![]),
+        expiry: None,
+    });
+    if let Data::List(list) = &mut entry.content {
+        for i in 2..command.len() {
+            if append {
+                list.insert(0, command[i].clone());
+            } else {
+                list.push(command[i].clone());
+            }
+        }
+        format!(":{}\r\n", { list.len() })
+    } else {
+        String::from("-WRONG TYPE\r\n")
     }
 }
