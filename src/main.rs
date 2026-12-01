@@ -108,9 +108,14 @@ async fn main() {
                                     let existing = data.lock().unwrap();
                                     if let Some(d) = &existing.get(&command[1]) {
                                         if let Data::List(list) = &d.content {
-                                            let start: u8 = command[2].parse().unwrap();
-                                            let end: u8 = command[3].parse().unwrap();
-                                            let len = u8::try_from(list.len()).unwrap();
+                                            let len = i8::try_from(list.len()).unwrap();
+                                            let start =
+                                                parse_index(command[2].parse().unwrap(), len, true);
+                                            let end = parse_index(
+                                                command[3].parse().unwrap(),
+                                                len,
+                                                false,
+                                            );
                                             if start <= end && start < len {
                                                 let mut arr = format!(
                                                     "*{}\r\n",
@@ -175,4 +180,14 @@ fn parse_command(buf: &[u8]) -> Option<Vec<String>> {
 
 fn return_string(str: &str) -> String {
     format!("${}\r\n{}\r\n", str.len(), str)
+}
+
+fn parse_index(val: i8, len: i8, zero: bool) -> i8 {
+    if val * -1 > len && zero {
+        0
+    } else if val < 0 {
+        len + val
+    } else {
+        val
+    }
 }
