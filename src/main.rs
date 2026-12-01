@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
@@ -14,6 +16,7 @@ async fn main() {
             Ok((mut stream, _)) => {
                 println!("New connection: {:?}", &stream.peer_addr().unwrap());
                 tokio::spawn(async move {
+                    let mut data = HashMap::new();
                     let mut buf = [0; 512];
                     loop {
                         let bytes_read = stream.read(&mut buf).await.unwrap();
@@ -22,11 +25,31 @@ async fn main() {
                         }
                         let command = parse_command(&buf).unwrap();
                         println!("{:?}", command);
-                        if command[0] == "ECHO" {
-                            let res = format!("${}\r\n{}\r\n", command[1].len(), command[1]);
-                            stream.write_all(res.as_bytes()).await.unwrap();
-                        } else if command[0] == "PING" {
-                            stream.write_all(b"+PONG\r\n").await.unwrap();
+                        match command[0].as_str() {
+                            "SET" => {
+                                data.insert(command[1].clone(), command[2].clone());
+                                stream.write_all(b"+OK\r\n").await.unwrap();
+                            }
+                            "GET" => {
+                                stream
+                                    .write_all(
+                                        return_string(data.get(&command[1]).unwrap()).as_bytes(),
+                                    )
+                                    .await
+                                    .unwrap();
+                            }
+                            "ECHO" => {
+                                stream
+                                    .write_all(return_string(&command[1]).as_bytes())
+                                    .await
+                                    .unwrap();
+                            }
+                            "PING" => {
+                                stream.write_all(b"+PONG\r\n").await.unwrap();
+                            }
+                            _ => {
+                                stream.write_all(b"+UNKNOWN\r\n").await.unwrap();
+                            }
                         }
                     }
                 });
@@ -54,4 +77,8 @@ fn parse_command(buf: &[u8]) -> Option<Vec<String>> {
         });
     }
     Some(commands)
+}
+
+fn return_string(str: &str) -> String {
+    format!("${}\r\n{}\r\n", str.len(), str)
 }
