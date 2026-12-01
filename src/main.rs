@@ -41,7 +41,7 @@ async fn main() {
                             break;
                         }
                         let command = parse_command(&buf).unwrap();
-                        println!("{:?}", command);
+                        println!("Command: {:?}", command);
                         match command[0].as_str() {
                             "SET" => {
                                 let mut val = Value {
@@ -162,8 +162,7 @@ fn parse_command(buf: &[u8]) -> Option<Vec<String>> {
     let size: usize = parts.next()?.strip_prefix('*')?.parse().unwrap();
     let mut commands: Vec<String> = Vec::new();
     for i in 0..size {
-        let s: usize = parts.next()?.strip_prefix('$')?.parse().unwrap();
-        println!("The size of element {} in the command is {s}", i + 1);
+        parts.next();
         let content: String = parts.next()?.parse().unwrap();
         commands.push(if i == 0 {
             content.to_uppercase()
