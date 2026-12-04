@@ -133,6 +133,19 @@ async fn main() {
                                 };
                                 stream.write_all(res.as_bytes()).await.unwrap();
                             }
+                            "LLEN" => {
+                                let length =
+                                    if let Some(res) = data.lock().unwrap().get(&command[1]) {
+                                        match &res.content {
+                                            Data::List(l) => l.len(),
+                                            _ => 0,
+                                        }
+                                    } else {
+                                        0
+                                    };
+                                let res = format!(":{length}\r\n");
+                                stream.write_all(res.as_bytes()).await.unwrap();
+                            }
                             "ECHO" => {
                                 stream
                                     .write_all(return_string(&command[1]).as_bytes())
