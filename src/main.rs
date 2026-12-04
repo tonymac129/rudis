@@ -146,6 +146,23 @@ async fn main() {
                                 let res = format!(":{length}\r\n");
                                 stream.write_all(res.as_bytes()).await.unwrap();
                             }
+                            "LPOP" => {
+                                let first = {
+                                    match data
+                                        .lock()
+                                        .unwrap()
+                                        .get_mut(&command[1])
+                                        .map(|v| &mut v.content)
+                                    {
+                                        Some(Data::List(l)) => {
+                                            let w = l.remove(0);
+                                            return_string(&w)
+                                        }
+                                        _ => String::from("$-1\r\n"),
+                                    }
+                                };
+                                stream.write_all(first.as_bytes()).await.unwrap();
+                            }
                             "ECHO" => {
                                 stream
                                     .write_all(return_string(&command[1]).as_bytes())
