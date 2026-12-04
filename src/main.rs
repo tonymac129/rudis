@@ -155,8 +155,17 @@ async fn main() {
                                         .map(|v| &mut v.content)
                                     {
                                         Some(Data::List(l)) => {
-                                            let w = l.remove(0);
-                                            return_string(&w)
+                                            if let Some(num) = &command.get(2) {
+                                                let num: usize = num.parse().unwrap();
+                                                let mut arr = format!("*{}\r\n", num);
+                                                for _ in 0..cmp::min(l.len(), num) {
+                                                    arr += &return_string(l.remove(0).as_str());
+                                                }
+                                                arr
+                                            } else {
+                                                let w = l.remove(0);
+                                                return_string(&w)
+                                            }
                                         }
                                         _ => String::from("$-1\r\n"),
                                     }
