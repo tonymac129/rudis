@@ -240,7 +240,7 @@ async fn main() {
                                     let mut existing = data.lock().unwrap();
                                     if timestamp[0] == 0 && timestamp[1] == 0 {
                                         String::from(
-                                            "-Error The ID specified in XADD is equal or smaller than the target stream top item\r\n",
+                                            "-ERR The ID specified in XADD must be greater than 0-0\r\n",
                                         )
                                     } else {
                                         let mut valid = true;
