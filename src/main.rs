@@ -223,7 +223,9 @@ async fn main() {
                                 stream.write_all(res.as_bytes()).await.unwrap();
                             }
                             "XADD" => {
-                                {
+                                let res = {
+                                    let timestamp: Vec<u64> =
+                                        command[2].split('-').map(|e| e.parse().unwrap()).collect();
                                     let mut fields = Vec::new();
                                     for i in 0..(command.len() - 2) / 2 {
                                         fields.push((
@@ -236,26 +238,45 @@ async fn main() {
                                         fields,
                                     };
                                     let mut existing = data.lock().unwrap();
-                                    if let Some(Value {
-                                        content: Data::Stream(val),
-                                        ..
-                                    }) = existing.get_mut(&command[1])
-                                    {
-                                        val.push(new);
+                                    if timestamp[0] == 0 && timestamp[1] == 0 {
+                                        String::from(
+                                            "-Error The ID specified in XADD is equal or smaller than the target stream top item\r\n",
+                                        )
                                     } else {
-                                        existing.insert(
-                                            command[1].clone(),
-                                            Value {
-                                                content: Data::Stream(vec![new]),
-                                                expiry: None,
-                                            },
-                                        );
-                                    };
+                                        let mut valid = true;
+                                        if let Some(Value {
+                                            content: Data::Stream(val),
+                                            ..
+                                        }) = existing.get_mut(&command[1])
+                                        {
+                                            let prev: Vec<u64> = val[val.len() - 1]
+                                                .id
+                                                .split('-')
+                                                .map(|e| e.parse().unwrap())
+                                                .collect();
+                                            valid = !(timestamp[0] < prev[0]
+                                                || (timestamp[0] == prev[0]
+                                                    && timestamp[1] < prev[1]));
+                                            val.push(new);
+                                        } else {
+                                            existing.insert(
+                                                command[1].clone(),
+                                                Value {
+                                                    content: Data::Stream(vec![new]),
+                                                    expiry: None,
+                                                },
+                                            );
+                                        };
+                                        if valid {
+                                            return_string(&command[2])
+                                        } else {
+                                            String::from(
+                                                "-Error The ID specified in XADD is equal or smaller than the target stream top item\r\n",
+                                            )
+                                        }
+                                    }
                                 };
-                                stream
-                                    .write_all(return_string(&command[2]).as_bytes())
-                                    .await
-                                    .unwrap();
+                                stream.write_all(res.as_bytes()).await.unwrap();
                             }
                             "ECHO" => {
                                 stream
