@@ -271,7 +271,7 @@ async fn main() {
                                             return_string(&command[2])
                                         } else {
                                             String::from(
-                                                "-Error The ID specified in XADD is equal or smaller than the target stream top item\r\n",
+                                                "-ERR The ID specified in XADD is equal or smaller than the target stream top item\r\n",
                                             )
                                         }
                                     }
