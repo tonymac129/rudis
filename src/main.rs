@@ -310,6 +310,7 @@ async fn main() {
                                             );
                                             t
                                         };
+                                        println!("{}", time);
                                         if valid {
                                             return_string(&time)
                                         } else {
@@ -317,6 +318,29 @@ async fn main() {
                                                 "-ERR The ID specified in XADD is equal or smaller than the target stream top item\r\n",
                                             )
                                         }
+                                    }
+                                };
+                                stream.write_all(res.as_bytes()).await.unwrap();
+                            }
+                            "XRANGE" => {
+                                let res = {
+                                    if let Some(Value {
+                                        content: Data::Stream(entries),
+                                        ..
+                                    }) = data.lock().unwrap().get(&command[1])
+                                    {
+                                        let (start, sequence) = parse_timestamp(&command[2]);
+                                        let (end, _) = parse_timestamp(&command[3]);
+                                        let test: Vec<&Entry> = entries
+                                            .iter()
+                                            .filter(|e| {
+                                                let (first, seq) = parse_timestamp(&e.id);
+                                                start <= first && seq >= sequence && end >= first
+                                            })
+                                            .collect();
+                                        parse_stream(test)
+                                    } else {
+                                        String::from("Missing stream entry")
                                     }
                                 };
                                 stream.write_all(res.as_bytes()).await.unwrap();
@@ -395,5 +419,30 @@ fn add_to_list(
         format!(":{}\r\n", { list.len() })
     } else {
         String::from("-WRONG TYPE\r\n")
+    }
+}
+
+fn parse_stream(entries: Vec<&Entry>) -> String {
+    let mut res = format!("*{}\r\n", entries.len());
+    for entry in entries {
+        res += &format!("*2\r\n{}", &return_string(&entry.id));
+        res += &format!("*{}\r\n", entry.fields.len() * 2);
+        for field in &entry.fields {
+            res += &return_string(&field.0);
+            res += &return_string(&field.1);
+        }
+    }
+    res
+}
+
+fn parse_timestamp(timestamp: &str) -> (u128, u128) {
+    if timestamp.contains("-") {
+        let nums: Vec<&str> = timestamp.split("-").collect();
+        (
+            nums.get(0).unwrap().parse().unwrap(),
+            nums.get(1).unwrap().parse().unwrap(),
+        )
+    } else {
+        (timestamp.parse().unwrap(), 0)
     }
 }
