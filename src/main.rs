@@ -256,7 +256,7 @@ async fn main() {
                                                 .collect();
                                             valid = !(timestamp[0] < prev[0]
                                                 || (timestamp[0] == prev[0]
-                                                    && timestamp[1] < prev[1]));
+                                                    && timestamp[1] <= prev[1]));
                                             val.push(new);
                                         } else {
                                             existing.insert(
