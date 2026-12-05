@@ -172,6 +172,33 @@ async fn main() {
                                 };
                                 stream.write_all(first.as_bytes()).await.unwrap();
                             }
+                            "BLPOP" => {
+                                let timeout: u64 = command.get(2).unwrap().parse().unwrap();
+                                let res = {
+                                    let mut sent = false;
+                                    let target = Instant::now() + Duration::from_secs(timeout);
+                                    let mut arr = String::new();
+                                    while !sent && (timeout == 0 || Instant::now() < target) {
+                                        {
+                                            let mut existing = data.lock().unwrap();
+                                            if let Some(res) = existing.get_mut(&command[1])
+                                                && let Data::List(content) = &mut res.content
+                                                && content.len() > 0
+                                            {
+                                                sent = true;
+                                                arr = format!(
+                                                    "*2\r\n{}{}",
+                                                    return_string(&command[1]),
+                                                    return_string(&content.remove(0))
+                                                )
+                                            }
+                                        }
+                                        tokio::time::sleep(Duration::from_millis(10)).await
+                                    }
+                                    if sent { arr } else { String::from("*-1\r\n") }
+                                };
+                                stream.write_all(res.as_bytes()).await.unwrap();
+                            }
                             "ECHO" => {
                                 stream
                                     .write_all(return_string(&command[1]).as_bytes())
