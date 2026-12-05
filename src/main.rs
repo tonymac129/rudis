@@ -330,12 +330,16 @@ async fn main() {
                                     }) = data.lock().unwrap().get(&command[1])
                                     {
                                         let (start, sequence) = parse_timestamp(&command[2]);
-                                        let (end, _) = parse_timestamp(&command[3]);
+                                        let (end, eseq) = parse_timestamp(&command[3]);
                                         let test: Vec<&Entry> = entries
                                             .iter()
                                             .filter(|e| {
                                                 let (first, seq) = parse_timestamp(&e.id);
-                                                start <= first && seq >= sequence && end >= first
+                                                start <= first
+                                                    && seq >= sequence
+                                                    && (end > first
+                                                        || (end == first
+                                                            && (eseq == 0 || eseq >= seq)))
                                             })
                                             .collect();
                                         parse_stream(test)
@@ -436,7 +440,9 @@ fn parse_stream(entries: Vec<&Entry>) -> String {
 }
 
 fn parse_timestamp(timestamp: &str) -> (u128, u128) {
-    if timestamp.contains("-") {
+    if timestamp == "-" {
+        (0, 0)
+    } else if timestamp.contains("-") {
         let nums: Vec<&str> = timestamp.split("-").collect();
         (
             nums.get(0).unwrap().parse().unwrap(),
