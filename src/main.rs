@@ -244,7 +244,7 @@ async fn main() {
                                         )
                                     } else {
                                         let mut valid = true;
-                                        if let Some(Value {
+                                        let time = if let Some(Value {
                                             content: Data::Stream(val),
                                             ..
                                         }) = existing.get_mut(&command[1])
@@ -254,7 +254,7 @@ async fn main() {
                                                 .split('-')
                                                 .map(|e| e.parse().unwrap())
                                                 .collect();
-
+                                            println!("{}", timestamp[1]);
                                             let id = if timestamp[1] == "*" {
                                                 format!(
                                                     "{}-{}",
@@ -264,12 +264,29 @@ async fn main() {
                                             } else {
                                                 command[2].clone()
                                             };
-                                            new.id = id;
-                                            let second: u64 = timestamp[1].parse().unwrap();
+                                            new.id = id.clone();
+                                            let second: u64 = id.split("-").collect::<Vec<&str>>()
+                                                [1]
+                                            .parse()
+                                            .unwrap();
                                             valid = !(first < prev[0]
                                                 || (first == prev[0] && second <= prev[1]));
-                                            val.push(new);
+                                            let t = new.id.clone();
+                                            if valid {
+                                                val.push(new);
+                                            }
+                                            t
                                         } else {
+                                            new.id = format!(
+                                                "{}-{}",
+                                                first,
+                                                if timestamp[1] == "*" {
+                                                    if first == 0 { "1" } else { "2" }
+                                                } else {
+                                                    timestamp[1]
+                                                }
+                                            );
+                                            let t = new.id.clone();
                                             existing.insert(
                                                 command[1].clone(),
                                                 Value {
@@ -277,9 +294,10 @@ async fn main() {
                                                     expiry: None,
                                                 },
                                             );
+                                            t
                                         };
                                         if valid {
-                                            return_string(&command[2])
+                                            return_string(&time)
                                         } else {
                                             String::from(
                                                 "-ERR The ID specified in XADD is equal or smaller than the target stream top item\r\n",
