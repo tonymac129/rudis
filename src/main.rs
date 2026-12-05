@@ -199,6 +199,21 @@ async fn main() {
                                 };
                                 stream.write_all(res.as_bytes()).await.unwrap();
                             }
+                            "TYPE" => {
+                                let res = {
+                                    let existing = data.lock().unwrap();
+                                    let entry = existing.get(&command[1]);
+                                    if entry.is_none() {
+                                        "+none\r\n"
+                                    } else {
+                                        match entry.unwrap().content {
+                                            Data::List(_) => "+list\r\n",
+                                            Data::Str(_) => "+string\r\n",
+                                        }
+                                    }
+                                };
+                                stream.write_all(res.as_bytes()).await.unwrap();
+                            }
                             "ECHO" => {
                                 stream
                                     .write_all(return_string(&command[1]).as_bytes())
