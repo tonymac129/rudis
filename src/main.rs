@@ -224,8 +224,8 @@ async fn main() {
                             }
                             "XADD" => {
                                 let res = {
-                                    let timestamp: Vec<u64> =
-                                        command[2].split('-').map(|e| e.parse().unwrap()).collect();
+                                    let timestamp: Vec<&str> = command[2].split('-').collect();
+                                    let first: u64 = timestamp[0].parse().unwrap();
                                     let mut fields = Vec::new();
                                     for i in 0..(command.len() - 2) / 2 {
                                         fields.push((
@@ -233,12 +233,12 @@ async fn main() {
                                             String::from(&command[4 + i * 2]),
                                         ));
                                     }
-                                    let new = Entry {
-                                        id: String::from(&command[2]),
+                                    let mut new = Entry {
+                                        id: command[2].clone(),
                                         fields,
                                     };
                                     let mut existing = data.lock().unwrap();
-                                    if timestamp[0] == 0 && timestamp[1] == 0 {
+                                    if first == 0 && timestamp[1] == "0" {
                                         String::from(
                                             "-ERR The ID specified in XADD must be greater than 0-0\r\n",
                                         )
@@ -254,9 +254,20 @@ async fn main() {
                                                 .split('-')
                                                 .map(|e| e.parse().unwrap())
                                                 .collect();
-                                            valid = !(timestamp[0] < prev[0]
-                                                || (timestamp[0] == prev[0]
-                                                    && timestamp[1] <= prev[1]));
+
+                                            let id = if timestamp[1] == "*" {
+                                                format!(
+                                                    "{}-{}",
+                                                    first,
+                                                    if prev[0] == first { prev[1] + 1 } else { 0 }
+                                                )
+                                            } else {
+                                                command[2].clone()
+                                            };
+                                            new.id = id;
+                                            let second: u64 = timestamp[1].parse().unwrap();
+                                            valid = !(first < prev[0]
+                                                || (first == prev[0] && second <= prev[1]));
                                             val.push(new);
                                         } else {
                                             existing.insert(
