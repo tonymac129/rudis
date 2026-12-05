@@ -173,12 +173,12 @@ async fn main() {
                                 stream.write_all(first.as_bytes()).await.unwrap();
                             }
                             "BLPOP" => {
-                                let timeout: u64 = command.get(2).unwrap().parse().unwrap();
+                                let timeout: f64 = command.get(2).unwrap().parse().unwrap();
                                 let res = {
                                     let mut sent = false;
-                                    let target = Instant::now() + Duration::from_secs(timeout);
+                                    let target = Instant::now() + Duration::from_secs_f64(timeout);
                                     let mut arr = String::new();
-                                    while !sent && (timeout == 0 || Instant::now() < target) {
+                                    while !sent && (timeout == 0.0 || Instant::now() < target) {
                                         {
                                             let mut existing = data.lock().unwrap();
                                             if let Some(res) = existing.get_mut(&command[1])
