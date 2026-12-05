@@ -330,14 +330,19 @@ async fn main() {
                                     }) = data.lock().unwrap().get(&command[1])
                                     {
                                         let (start, sequence) = parse_timestamp(&command[2]);
-                                        let (end, eseq) = parse_timestamp(&command[3]);
+                                        let (end, eseq) = if &command[3] == "+" {
+                                            (0, 0)
+                                        } else {
+                                            parse_timestamp(&command[3])
+                                        };
                                         let test: Vec<&Entry> = entries
                                             .iter()
                                             .filter(|e| {
                                                 let (first, seq) = parse_timestamp(&e.id);
                                                 start <= first
                                                     && seq >= sequence
-                                                    && (end > first
+                                                    && (&command[3] == "+"
+                                                        || end > first
                                                         || (end == first
                                                             && (eseq == 0 || eseq >= seq)))
                                             })
