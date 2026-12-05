@@ -1,7 +1,7 @@
 use std::cmp;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -224,8 +224,6 @@ async fn main() {
                             }
                             "XADD" => {
                                 let res = {
-                                    let timestamp: Vec<&str> = command[2].split('-').collect();
-                                    let first: u64 = timestamp[0].parse().unwrap();
                                     let mut fields = Vec::new();
                                     for i in 0..(command.len() - 2) / 2 {
                                         fields.push((
@@ -236,6 +234,16 @@ async fn main() {
                                     let mut new = Entry {
                                         id: command[2].clone(),
                                         fields,
+                                    };
+                                    let auto = command[2] == "*";
+                                    let timestamp: Vec<&str> = command[2].split('-').collect();
+                                    let first: u128 = if auto {
+                                        SystemTime::now()
+                                            .duration_since(UNIX_EPOCH)
+                                            .unwrap()
+                                            .as_millis()
+                                    } else {
+                                        timestamp[0].parse().unwrap()
                                     };
                                     let mut existing = data.lock().unwrap();
                                     if first == 0 && timestamp[1] == "0" {
@@ -249,13 +257,12 @@ async fn main() {
                                             ..
                                         }) = existing.get_mut(&command[1])
                                         {
-                                            let prev: Vec<u64> = val[val.len() - 1]
+                                            let prev: Vec<u128> = val[val.len() - 1]
                                                 .id
                                                 .split('-')
                                                 .map(|e| e.parse().unwrap())
                                                 .collect();
-                                            println!("{}", timestamp[1]);
-                                            let id = if timestamp[1] == "*" {
+                                            let id = if auto || timestamp[1] == "*" {
                                                 format!(
                                                     "{}-{}",
                                                     first,
@@ -265,10 +272,13 @@ async fn main() {
                                                 command[2].clone()
                                             };
                                             new.id = id.clone();
-                                            let second: u64 = id.split("-").collect::<Vec<&str>>()
-                                                [1]
-                                            .parse()
-                                            .unwrap();
+                                            let second: u128 = if auto {
+                                                0
+                                            } else {
+                                                id.split("-").collect::<Vec<&str>>()[1]
+                                                    .parse()
+                                                    .unwrap()
+                                            };
                                             valid = !(first < prev[0]
                                                 || (first == prev[0] && second <= prev[1]));
                                             let t = new.id.clone();
@@ -280,10 +290,14 @@ async fn main() {
                                             new.id = format!(
                                                 "{}-{}",
                                                 first,
-                                                if timestamp[1] == "*" {
-                                                    if first == 0 { "1" } else { "2" }
+                                                if auto {
+                                                    "0"
                                                 } else {
-                                                    timestamp[1]
+                                                    if timestamp[1] == "*" {
+                                                        if first == 0 { "1" } else { "0" }
+                                                    } else {
+                                                        timestamp[1]
+                                                    }
                                                 }
                                             );
                                             let t = new.id.clone();

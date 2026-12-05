@@ -29,6 +29,30 @@ Retrieve the value stored in the `{key}`
 
 Create a new `{list}` and fill with `{item}`s (any number of arguments) or append them to an existing `{list}`
 
+### `LPUSH {list} [{item}]`
+
+Create a new `{list}` and fill with `{item}`s (any number of arguments) or insert them at the beginning of an existing `{list}`
+
 ### `LRANGE {list} {start} {end}`
 
-Retrieve values stored in `{list}` in range [`{start}`,`{end}`], returns empty array if `{list}` doesn't exist or if indexes are invalid (currently only positive indexes are supported)
+Retrieve values stored in `{list}` in range [`{start}`,`{end}`], returns empty array if `{list}` doesn't exist or if indexes are invalid. Both positive and negative (counting back from last element) indexes work.
+
+### `LLEN {list}`
+
+Retrieve the length of `{the list}`, `0` if the list doesn't exist.
+
+### `LPOP {list} {number}`
+
+Remove the first `{number}` (1 if `{number}` isn't supplied) of elements in `{list}` and return them.
+
+### `BLPOP {list} {timeout}`
+
+Return the name of the `{list}` and the first element in `{list}` and remove it if `{list}` has at least one element, otherwise wait for a value to be supplied for at most `{timeout}` many seconds (indefinitely if `{timeout}` is `0`) to proceed.
+
+### `TYPE {key}`
+
+Retrieve the type of the value corresponding to the `{key}` (`list`, `string`, or `stream`).
+
+### `XADD {stream} {id} [{key} {value}]`
+
+Append an entry to an existing `{stream}` or create a new `{stream}`, with the strictly increasing `{id}` timestamp that's either manually supplied or auto-generated. The entry's fields and their values are supplied by the `{key}`s and `{value}`s.
