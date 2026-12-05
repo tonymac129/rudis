@@ -10,6 +10,13 @@ use tokio::net::TcpListener;
 enum Data {
     Str(String),
     List(Vec<String>),
+    Stream(Vec<Entry>),
+}
+
+#[derive(Clone)]
+struct Entry {
+    id: String,
+    fields: Vec<(String, String)>,
 }
 
 #[derive(Clone)]
@@ -209,10 +216,46 @@ async fn main() {
                                         match entry.unwrap().content {
                                             Data::List(_) => "+list\r\n",
                                             Data::Str(_) => "+string\r\n",
+                                            Data::Stream(_) => "+stream\r\n",
                                         }
                                     }
                                 };
                                 stream.write_all(res.as_bytes()).await.unwrap();
+                            }
+                            "XADD" => {
+                                {
+                                    let mut fields = Vec::new();
+                                    for i in 0..(command.len() - 2) / 2 {
+                                        fields.push((
+                                            String::from(&command[3 + i * 2]),
+                                            String::from(&command[4 + i * 2]),
+                                        ));
+                                    }
+                                    let new = Entry {
+                                        id: String::from(&command[2]),
+                                        fields,
+                                    };
+                                    let mut existing = data.lock().unwrap();
+                                    if let Some(Value {
+                                        content: Data::Stream(val),
+                                        ..
+                                    }) = existing.get_mut(&command[1])
+                                    {
+                                        val.push(new);
+                                    } else {
+                                        existing.insert(
+                                            command[1].clone(),
+                                            Value {
+                                                content: Data::Stream(vec![new]),
+                                                expiry: None,
+                                            },
+                                        );
+                                    };
+                                };
+                                stream
+                                    .write_all(return_string(&command[2]).as_bytes())
+                                    .await
+                                    .unwrap();
                             }
                             "ECHO" => {
                                 stream
