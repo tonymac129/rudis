@@ -459,6 +459,12 @@ async fn main() {
                                     queueing = true;
                                     stream.write_all(b"+OK\r\n").await.unwrap();
                                 }
+                                "EXEC" => {
+                                    stream
+                                        .write_all(b"-ERR EXEC without MULTI\r\n")
+                                        .await
+                                        .unwrap();
+                                }
                                 "ECHO" => {
                                     stream
                                         .write_all(return_string(&command[1]).as_bytes())
