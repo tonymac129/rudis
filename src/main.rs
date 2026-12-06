@@ -42,14 +42,14 @@ async fn main() {
                 let data = Arc::clone(&data);
                 tokio::spawn(async move {
                     let mut buf = [0; 512];
-                    let mut queueing = false;
+                    let mut queued: Vec<Vec<String>> = Vec::new();
                     loop {
                         let bytes_read = stream.read(&mut buf).await.unwrap();
                         if bytes_read == 0 {
                             break;
                         }
                         let command = parse_command(&buf).unwrap();
-                        if !queueing {
+                        if queued.is_empty() {
                             match command[0].as_str() {
                                 "SET" => {
                                     let mut val = Value {
@@ -456,7 +456,7 @@ async fn main() {
                                     stream.write_all(res.as_bytes()).await.unwrap();
                                 }
                                 "MULTI" => {
-                                    queueing = true;
+                                    queued.push(command);
                                     stream.write_all(b"+OK\r\n").await.unwrap();
                                 }
                                 "EXEC" => {
@@ -479,7 +479,13 @@ async fn main() {
                                 }
                             }
                         } else {
-                            stream.write_all(b"+QUEUED\r\n").await.unwrap();
+                            if command[0] == "EXEC" && queued.len() == 1 {
+                                queued.remove(0);
+                                stream.write_all(b"*0\r\n").await.unwrap();
+                            } else {
+                                queued.push(command);
+                                stream.write_all(b"+QUEUED\r\n").await.unwrap();
+                            }
                         }
                     }
                 });
