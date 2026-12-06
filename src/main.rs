@@ -322,22 +322,15 @@ async fn main() {
                                 };
                                 stream.write_all(res.as_bytes()).await.unwrap();
                             }
-                            "XRANGE" | "XREAD" => {
+                            "XRANGE" => {
                                 let res = {
-                                    let o = if command[0] == "XREAD"
-                                        && command[1].to_uppercase() == "STREAMS"
-                                    {
-                                        1
-                                    } else {
-                                        0
-                                    };
                                     if let Some(Value {
                                         content: Data::Stream(entries),
                                         ..
-                                    }) = data.lock().unwrap().get(&command[1 + o])
+                                    }) = data.lock().unwrap().get(&command[1])
                                     {
-                                        let (start, sequence) = parse_timestamp(&command[2 + o]);
-                                        let (end, eseq) = if o == 1 || &command[3] == "+" {
+                                        let (start, sequence) = parse_timestamp(&command[2]);
+                                        let (end, eseq) = if &command[3] == "+" {
                                             (0, 0)
                                         } else {
                                             parse_timestamp(&command[3])
@@ -347,20 +340,55 @@ async fn main() {
                                             .filter(|e| {
                                                 let (first, seq) = parse_timestamp(&e.id);
                                                 println!("{} and {}", first, start);
-                                                start <= first && (o == 1 && seq > sequence)
-                                                    || (o == 0 && seq >= sequence)
-                                                        && (&command[3] == "+"
-                                                            || end > first
-                                                            || (end == first
-                                                                && (eseq == 0 || eseq >= seq)))
+                                                start <= first
+                                                    && seq >= sequence
+                                                    && (&command[3] == "+"
+                                                        || end > first
+                                                        || (end == first
+                                                            && (eseq == 0 || eseq >= seq)))
                                             })
                                             .collect();
-                                        parse_stream(entries, o == 1, &command[1 + o])
+                                        parse_stream(entries)
                                     } else {
                                         String::from("Missing stream entry")
                                     }
                                 };
                                 stream.write_all(res.as_bytes()).await.unwrap();
+                            }
+                            "XREAD" => {
+                                if command[1].to_uppercase() == "STREAMS" {
+                                    let res = {
+                                        let mut valid = 0;
+                                        let half = command.len() / 2 + 1;
+                                        let mut parsed = String::from("");
+                                        for i in 2..half {
+                                            if let Some(Value {
+                                                content: Data::Stream(entries),
+                                                ..
+                                            }) = data.lock().unwrap().get(&command[i])
+                                            {
+                                                let (start, sequence) =
+                                                    parse_timestamp(&command[half + i - 2]);
+                                                let entries: Vec<&Entry> = entries
+                                                    .iter()
+                                                    .filter(|e| {
+                                                        let (first, seq) = parse_timestamp(&e.id);
+                                                        println!("{} and {}", first, start);
+                                                        start <= first && seq > sequence
+                                                    })
+                                                    .collect();
+                                                parsed = parsed
+                                                    + "*2\r\n"
+                                                    + &return_string(&command[i])
+                                                    + &parse_stream(entries);
+                                                valid += 1;
+                                            }
+                                        }
+                                        let temp = format!("*{}\r\n", valid);
+                                        temp + &parsed
+                                    };
+                                    stream.write_all(res.as_bytes()).await.unwrap();
+                                }
                             }
                             "ECHO" => {
                                 stream
@@ -439,14 +467,8 @@ fn add_to_list(
     }
 }
 
-fn parse_stream(entries: Vec<&Entry>, reading: bool, key: &str) -> String {
-    let mut res = if reading {
-        let key = return_string(key);
-        format!("*1\r\n*2\r\n{}", key)
-    } else {
-        String::from("")
-    };
-    res += &format!("*{}\r\n", entries.len());
+fn parse_stream(entries: Vec<&Entry>) -> String {
+    let mut res = format!("*{}\r\n", entries.len());
     for entry in entries {
         res += &format!("*2\r\n{}", &return_string(&entry.id));
         res += &format!("*{}\r\n", entry.fields.len() * 2);
