@@ -367,10 +367,31 @@ async fn main() {
                                         let target =
                                             Instant::now() + Duration::from_millis(timeout);
                                         let mut arr = String::new();
+                                        let mut new_command = command[2..].to_vec();
+                                        {
+                                            let existing = data.lock().unwrap();
+                                            let half = new_command.len() / 2 + 1;
+                                            for i in 2..half {
+                                                if new_command[half + i - 2] == "$" {
+                                                    new_command[half + i - 2] =
+                                                        if let Some(Value {
+                                                            content: Data::Stream(entries),
+                                                            ..
+                                                        }) = existing.get(&new_command[i])
+                                                        {
+                                                            entries
+                                                                .last()
+                                                                .map(|e| e.id.clone())
+                                                                .unwrap()
+                                                        } else {
+                                                            String::from("0-0")
+                                                        }
+                                                }
+                                            }
+                                        }
                                         while !sent && (timeout == 0 || Instant::now() < target) {
                                             {
                                                 let existing = data.lock().unwrap();
-                                                let new_command = command[2..].to_vec();
                                                 let found = get_streams(&existing, &new_command);
                                                 if found.len() > 0 {
                                                     sent = true;
@@ -379,6 +400,7 @@ async fn main() {
                                             }
                                             tokio::time::sleep(Duration::from_millis(10)).await
                                         }
+                                        println!("{}", sent);
                                         if sent { arr } else { String::from("*-1\r\n") }
                                     };
                                     stream.write_all(res.as_bytes()).await.unwrap();
@@ -501,12 +523,16 @@ fn get_streams(existing: &HashMap<String, Value>, command: &Vec<String>) -> Stri
             ..
         }) = existing.get(&command[i])
         {
-            let (start, sequence) = parse_timestamp(&command[half + i - 2]);
+            let id = &command[half + i - 2];
+            let (start, sequence) = parse_timestamp(if id == "$" {
+                &entries.get(entries.len() - 1).unwrap().id
+            } else {
+                id
+            });
             let entries: Vec<&Entry> = entries
                 .iter()
                 .filter(|e| {
                     let (first, seq) = parse_timestamp(&e.id);
-                    println!("{}{}{}{}", start, first, seq, sequence);
                     first > start || (start == first && seq > sequence)
                 })
                 .collect();
