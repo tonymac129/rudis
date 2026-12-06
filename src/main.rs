@@ -415,11 +415,21 @@ async fn main() {
                                     if let Some(val) = existing.get_mut(&command[1]) {
                                         match val.content.clone() {
                                             Data::Str(v) => {
-                                                let num: i32 = v.parse().unwrap();
-                                                val.content = Data::Str((num + 1).to_string());
-                                                format!(":{}\r\n", { num + 1 })
+                                                let r = v.parse::<i32>();
+                                                match r {
+                                                    Ok(n) => {
+                                                        val.content =
+                                                            Data::Str((n + 1).to_string());
+                                                        format!(":{}\r\n", { n + 1 })
+                                                    }
+                                                    Err(_) => String::from(
+                                                        "-ERR value is not an integer or out of range\r\n",
+                                                    ),
+                                                }
                                             }
-                                            _ => String::from("wrong type"),
+                                            _ => String::from(
+                                                "-ERR value is not an integer or out of range\r\n",
+                                            ),
                                         }
                                     } else {
                                         let val = Value {
