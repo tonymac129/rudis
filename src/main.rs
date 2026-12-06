@@ -28,18 +28,16 @@ struct Value {
 #[tokio::main]
 async fn main() {
     let listener = TcpListener::bind("127.0.0.1:6379").await.unwrap();
-
     let data = Arc::new(Mutex::new(HashMap::new()));
 
     println!("Rudis listening on port 6379");
 
     loop {
         let stream = listener.accept().await;
-
         match stream {
             Ok((mut stream, _)) => {
                 println!("New connection: {:?}", &stream.peer_addr().unwrap());
-                let data = Arc::clone(&data);
+                let data: Arc<Mutex<HashMap<String, Value>>> = Arc::clone(&data);
                 tokio::spawn(async move {
                     let mut buf = [0; 512];
                     let mut queued: Vec<Vec<String>> = Vec::new();
@@ -49,444 +47,24 @@ async fn main() {
                             break;
                         }
                         let command = parse_command(&buf).unwrap();
-                        if queued.is_empty() {
-                            match command[0].as_str() {
-                                "SET" => {
-                                    let mut val = Value {
-                                        content: Data::Str(command[2].clone()),
-                                        expiry: None,
-                                    };
-                                    if let Some(option) = command.get(3) {
-                                        if option.to_uppercase() == "PX" {
-                                            val.expiry = Some(
-                                                Instant::now()
-                                                    + Duration::from_millis(
-                                                        command[4].parse().unwrap(),
-                                                    ),
-                                            );
-                                        }
-                                    }
-                                    data.lock().unwrap().insert(command[1].clone(), val);
-                                    stream.write_all(b"+OK\r\n").await.unwrap();
-                                }
-                                "GET" => {
-                                    let val = data.lock().unwrap().get(&command[1]).cloned();
-                                    let res = match &val {
-                                        Some(v) => match &v.content {
-                                            Data::Str(c) => {
-                                                let parsed = return_string(&c);
-                                                match v.expiry {
-                                                    Some(i) => {
-                                                        if Instant::now() > i {
-                                                            String::from("$-1\r\n")
-                                                        } else {
-                                                            parsed
-                                                        }
-                                                    }
-                                                    None => parsed,
-                                                }
-                                            }
-                                            _ => String::from("$-1\r\n"),
-                                        },
-                                        None => String::from("$-1\r\n"),
-                                    };
-                                    stream.write_all(res.as_bytes()).await.unwrap();
-                                }
-                                "RPUSH" => {
-                                    let res = {
-                                        let mut existing = data.lock().unwrap();
-                                        add_to_list(&mut existing, &command, false)
-                                    };
-                                    stream.write_all(res.as_bytes()).await.unwrap();
-                                }
-                                "LPUSH" => {
-                                    let res = {
-                                        let mut existing = data.lock().unwrap();
-                                        add_to_list(&mut existing, &command, true)
-                                    };
-                                    stream.write_all(res.as_bytes()).await.unwrap();
-                                }
-                                "LRANGE" => {
-                                    let res = {
-                                        let existing = data.lock().unwrap();
-                                        if let Some(d) = &existing.get(&command[1]) {
-                                            if let Data::List(list) = &d.content {
-                                                let len = i8::try_from(list.len()).unwrap();
-                                                let start = parse_index(
-                                                    command[2].parse().unwrap(),
-                                                    len,
-                                                    true,
-                                                );
-                                                let end = parse_index(
-                                                    command[3].parse().unwrap(),
-                                                    len,
-                                                    false,
-                                                );
-                                                if start <= end && start < len {
-                                                    let mut arr = format!(
-                                                        "*{}\r\n",
-                                                        cmp::min(end + 1, len) - start
-                                                    );
-                                                    for i in start..cmp::min(end + 1, len) {
-                                                        arr += &return_string(
-                                                            list[i as usize].as_str(),
-                                                        );
-                                                    }
-                                                    arr
-                                                } else {
-                                                    String::from("*0\r\n")
-                                                }
-                                            } else {
-                                                String::from("*0\r\n")
-                                            }
-                                        } else {
-                                            String::from("*0\r\n")
-                                        }
-                                    };
-                                    stream.write_all(res.as_bytes()).await.unwrap();
-                                }
-                                "LLEN" => {
-                                    let length =
-                                        if let Some(res) = data.lock().unwrap().get(&command[1]) {
-                                            match &res.content {
-                                                Data::List(l) => l.len(),
-                                                _ => 0,
-                                            }
-                                        } else {
-                                            0
-                                        };
-                                    let res = format!(":{length}\r\n");
-                                    stream.write_all(res.as_bytes()).await.unwrap();
-                                }
-                                "LPOP" => {
-                                    let first = {
-                                        match data
-                                            .lock()
-                                            .unwrap()
-                                            .get_mut(&command[1])
-                                            .map(|v| &mut v.content)
-                                        {
-                                            Some(Data::List(l)) => {
-                                                if let Some(num) = &command.get(2) {
-                                                    let num: usize = num.parse().unwrap();
-                                                    let mut arr = format!("*{}\r\n", num);
-                                                    for _ in 0..cmp::min(l.len(), num) {
-                                                        arr += &return_string(l.remove(0).as_str());
-                                                    }
-                                                    arr
-                                                } else {
-                                                    let w = l.remove(0);
-                                                    return_string(&w)
-                                                }
-                                            }
-                                            _ => String::from("$-1\r\n"),
-                                        }
-                                    };
-                                    stream.write_all(first.as_bytes()).await.unwrap();
-                                }
-                                "BLPOP" => {
-                                    let timeout: f64 = command.get(2).unwrap().parse().unwrap();
-                                    let res = {
-                                        let mut sent = false;
-                                        let target =
-                                            Instant::now() + Duration::from_secs_f64(timeout);
-                                        let mut arr = String::new();
-                                        while !sent && (timeout == 0.0 || Instant::now() < target) {
-                                            {
-                                                let mut existing = data.lock().unwrap();
-                                                if let Some(res) = existing.get_mut(&command[1])
-                                                    && let Data::List(content) = &mut res.content
-                                                    && content.len() > 0
-                                                {
-                                                    sent = true;
-                                                    arr = format!(
-                                                        "*2\r\n{}{}",
-                                                        return_string(&command[1]),
-                                                        return_string(&content.remove(0))
-                                                    )
-                                                }
-                                            }
-                                            tokio::time::sleep(Duration::from_millis(10)).await
-                                        }
-                                        if sent { arr } else { String::from("*-1\r\n") }
-                                    };
-                                    stream.write_all(res.as_bytes()).await.unwrap();
-                                }
-                                "TYPE" => {
-                                    let res = {
-                                        let existing = data.lock().unwrap();
-                                        let entry = existing.get(&command[1]);
-                                        if entry.is_none() {
-                                            "+none\r\n"
-                                        } else {
-                                            match entry.unwrap().content {
-                                                Data::List(_) => "+list\r\n",
-                                                Data::Str(_) => "+string\r\n",
-                                                Data::Stream(_) => "+stream\r\n",
-                                            }
-                                        }
-                                    };
-                                    stream.write_all(res.as_bytes()).await.unwrap();
-                                }
-                                "XADD" => {
-                                    let res = {
-                                        let mut fields = Vec::new();
-                                        for i in 0..(command.len() - 2) / 2 {
-                                            fields.push((
-                                                String::from(&command[3 + i * 2]),
-                                                String::from(&command[4 + i * 2]),
-                                            ));
-                                        }
-                                        let mut new = Entry {
-                                            id: command[2].clone(),
-                                            fields,
-                                        };
-                                        let auto = command[2] == "*";
-                                        let timestamp: Vec<&str> = command[2].split('-').collect();
-                                        let first: u128 = if auto {
-                                            SystemTime::now()
-                                                .duration_since(UNIX_EPOCH)
-                                                .unwrap()
-                                                .as_millis()
-                                        } else {
-                                            timestamp[0].parse().unwrap()
-                                        };
-                                        let mut existing = data.lock().unwrap();
-                                        if first == 0 && timestamp[1] == "0" {
-                                            String::from(
-                                                "-ERR The ID specified in XADD must be greater than 0-0\r\n",
-                                            )
-                                        } else {
-                                            let mut valid = true;
-                                            let time = if let Some(Value {
-                                                content: Data::Stream(val),
-                                                ..
-                                            }) = existing.get_mut(&command[1])
-                                            {
-                                                let prev: Vec<u128> = val[val.len() - 1]
-                                                    .id
-                                                    .split('-')
-                                                    .map(|e| e.parse().unwrap())
-                                                    .collect();
-                                                let id = if auto || timestamp[1] == "*" {
-                                                    format!(
-                                                        "{}-{}",
-                                                        first,
-                                                        if prev[0] == first {
-                                                            prev[1] + 1
-                                                        } else {
-                                                            0
-                                                        }
-                                                    )
-                                                } else {
-                                                    command[2].clone()
-                                                };
-                                                new.id = id.clone();
-                                                let second: u128 = if auto {
-                                                    0
-                                                } else {
-                                                    id.split("-").collect::<Vec<&str>>()[1]
-                                                        .parse()
-                                                        .unwrap()
-                                                };
-                                                valid = !(first < prev[0]
-                                                    || (first == prev[0] && second <= prev[1]));
-                                                let t = new.id.clone();
-                                                if valid {
-                                                    val.push(new);
-                                                }
-                                                t
-                                            } else {
-                                                new.id = format!(
-                                                    "{}-{}",
-                                                    first,
-                                                    if auto {
-                                                        "0"
-                                                    } else {
-                                                        if timestamp[1] == "*" {
-                                                            if first == 0 { "1" } else { "0" }
-                                                        } else {
-                                                            timestamp[1]
-                                                        }
-                                                    }
-                                                );
-                                                let t = new.id.clone();
-                                                existing.insert(
-                                                    command[1].clone(),
-                                                    Value {
-                                                        content: Data::Stream(vec![new]),
-                                                        expiry: None,
-                                                    },
-                                                );
-                                                t
-                                            };
-                                            if valid {
-                                                return_string(&time)
-                                            } else {
-                                                String::from(
-                                                    "-ERR The ID specified in XADD is equal or smaller than the target stream top item\r\n",
-                                                )
-                                            }
-                                        }
-                                    };
-                                    stream.write_all(res.as_bytes()).await.unwrap();
-                                }
-                                "XRANGE" => {
-                                    let res = {
-                                        if let Some(Value {
-                                            content: Data::Stream(entries),
-                                            ..
-                                        }) = data.lock().unwrap().get(&command[1])
-                                        {
-                                            let (start, sequence) = parse_timestamp(&command[2]);
-                                            let (end, eseq) = if &command[3] == "+" {
-                                                (0, 0)
-                                            } else {
-                                                parse_timestamp(&command[3])
-                                            };
-                                            let entries: Vec<&Entry> = entries
-                                                .iter()
-                                                .filter(|e| {
-                                                    let (first, seq) = parse_timestamp(&e.id);
-                                                    start <= first
-                                                        && seq >= sequence
-                                                        && (&command[3] == "+"
-                                                            || end > first
-                                                            || (end == first
-                                                                && (eseq == 0 || eseq >= seq)))
-                                                })
-                                                .collect();
-                                            parse_stream(entries)
-                                        } else {
-                                            String::from("Missing stream entry")
-                                        }
-                                    };
-                                    stream.write_all(res.as_bytes()).await.unwrap();
-                                }
-                                "XREAD" => match command[1].to_uppercase().as_str() {
-                                    "STREAMS" => {
-                                        let res = {
-                                            let existing = data.lock().unwrap();
-                                            get_streams(&existing, &command)
-                                        };
-                                        stream.write_all(res.as_bytes()).await.unwrap();
-                                    }
-                                    "BLOCK" => {
-                                        let timeout: u64 = command.get(2).unwrap().parse().unwrap();
-                                        let res = {
-                                            let mut sent = false;
-                                            let target =
-                                                Instant::now() + Duration::from_millis(timeout);
-                                            let mut arr = String::new();
-                                            let mut new_command = command[2..].to_vec();
-                                            {
-                                                let existing = data.lock().unwrap();
-                                                let half = new_command.len() / 2 + 1;
-                                                for i in 2..half {
-                                                    if new_command[half + i - 2] == "$" {
-                                                        new_command[half + i - 2] =
-                                                            if let Some(Value {
-                                                                content: Data::Stream(entries),
-                                                                ..
-                                                            }) = existing.get(&new_command[i])
-                                                            {
-                                                                entries
-                                                                    .last()
-                                                                    .map(|e| e.id.clone())
-                                                                    .unwrap()
-                                                            } else {
-                                                                String::from("0-0")
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                            while !sent && (timeout == 0 || Instant::now() < target)
-                                            {
-                                                {
-                                                    let existing = data.lock().unwrap();
-                                                    let found =
-                                                        get_streams(&existing, &new_command);
-                                                    if found.len() > 0 {
-                                                        sent = true;
-                                                        arr = found;
-                                                    }
-                                                }
-                                                tokio::time::sleep(Duration::from_millis(10)).await
-                                            }
-                                            println!("{}", sent);
-                                            if sent { arr } else { String::from("*-1\r\n") }
-                                        };
-                                        stream.write_all(res.as_bytes()).await.unwrap();
-                                    }
-                                    _ => {
-                                        stream.write_all("+UNKNOWN\r\n".as_bytes()).await.unwrap();
-                                    }
-                                },
-                                "INCR" => {
-                                    let res = {
-                                        let mut existing = data.lock().unwrap();
-                                        if let Some(val) = existing.get_mut(&command[1]) {
-                                            match val.content.clone() {
-                                                Data::Str(v) => {
-                                                    let r = v.parse::<i32>();
-                                                    match r {
-                                                        Ok(n) => {
-                                                            val.content =
-                                                                Data::Str((n + 1).to_string());
-                                                            format!(":{}\r\n", { n + 1 })
-                                                        }
-                                                        Err(_) => String::from(
-                                                            "-ERR value is not an integer or out of range\r\n",
-                                                        ),
-                                                    }
-                                                }
-                                                _ => String::from(
-                                                    "-ERR value is not an integer or out of range\r\n",
-                                                ),
-                                            }
-                                        } else {
-                                            let val = Value {
-                                                content: Data::Str(String::from("1")),
-                                                expiry: None,
-                                            };
-                                            existing.insert(command[1].clone(), val);
-                                            String::from(":1\r\n")
-                                        }
-                                    };
-                                    stream.write_all(res.as_bytes()).await.unwrap();
-                                }
-                                "MULTI" => {
-                                    queued.push(command);
-                                    stream.write_all(b"+OK\r\n").await.unwrap();
-                                }
-                                "EXEC" => {
-                                    stream
-                                        .write_all(b"-ERR EXEC without MULTI\r\n")
-                                        .await
-                                        .unwrap();
-                                }
-                                "ECHO" => {
-                                    stream
-                                        .write_all(return_string(&command[1]).as_bytes())
-                                        .await
-                                        .unwrap();
-                                }
-                                "PING" => {
-                                    stream.write_all(b"+PONG\r\n").await.unwrap();
-                                }
-                                _ => {
-                                    stream.write_all(b"+UNKNOWN\r\n").await.unwrap();
-                                }
-                            }
+                        let res = if queued.is_empty() {
+                            exec_command(&data, command, &mut queued).await
                         } else {
-                            if command[0] == "EXEC" && queued.len() == 1 {
+                            if command[0] == "EXEC" {
                                 queued.remove(0);
-                                stream.write_all(b"*0\r\n").await.unwrap();
+                                let mut outputs = String::new();
+                                let num = queued.len();
+                                for command in queued.clone() {
+                                    outputs +=
+                                        &exec_command(&data, command.to_owned(), &mut queued).await;
+                                }
+                                format!("*{}\r\n{}", num, outputs)
                             } else {
                                 queued.push(command);
-                                stream.write_all(b"+QUEUED\r\n").await.unwrap();
+                                String::from("+QUEUED\r\n")
                             }
-                        }
+                        };
+                        stream.write_all(res.as_bytes()).await.unwrap();
                     }
                 });
             }
@@ -525,29 +103,6 @@ fn parse_index(val: i8, len: i8, zero: bool) -> i8 {
         len + val
     } else {
         val
-    }
-}
-
-fn add_to_list(
-    existing: &mut MutexGuard<HashMap<String, Value>>,
-    command: &Vec<String>,
-    append: bool,
-) -> String {
-    let entry = existing.entry(command[1].clone()).or_insert(Value {
-        content: Data::List(vec![]),
-        expiry: None,
-    });
-    if let Data::List(list) = &mut entry.content {
-        for i in 2..command.len() {
-            if append {
-                list.insert(0, command[i].clone());
-            } else {
-                list.push(command[i].clone());
-            }
-        }
-        format!(":{}\r\n", { list.len() })
-    } else {
-        String::from("-WRONG TYPE\r\n")
     }
 }
 
@@ -612,5 +167,374 @@ fn get_streams(existing: &HashMap<String, Value>, command: &Vec<String>) -> Stri
         temp + &parsed
     } else {
         parsed
+    }
+}
+
+async fn exec_command(
+    data: &Arc<Mutex<HashMap<String, Value>>>,
+    command: Vec<String>,
+    queued: &mut Vec<Vec<String>>,
+) -> String {
+    match command[0].as_str() {
+        "SET" => set(&mut data.lock().unwrap(), command),
+        "GET" => get(&data.lock().unwrap(), command),
+        "RPUSH" => push(&mut data.lock().unwrap(), &command, false),
+        "LPUSH" => push(&mut data.lock().unwrap(), &command, true),
+        "LRANGE" => lrange(&data.lock().unwrap(), command),
+        "LLEN" => llen(&data.lock().unwrap(), command),
+        "LPOP" => lpop(&mut data.lock().unwrap(), command),
+        "BLPOP" => blpop(&data, command).await,
+        "TYPE" => get_type(&data.lock().unwrap(), command),
+        "XADD" => xadd(&mut data.lock().unwrap(), command),
+        "XRANGE" => xrange(&data.lock().unwrap(), command),
+        "XREAD" => match command[1].to_uppercase().as_str() {
+            "STREAMS" => get_streams(&data.lock().unwrap(), &command),
+            "BLOCK" => xread_block(&data, command).await,
+            _ => String::from("+UNKNOWN\r\n"),
+        },
+        "INCR" => incr(&mut data.lock().unwrap(), command),
+        "MULTI" => {
+            queued.push(command);
+            String::from("+OK\r\n")
+        }
+        "EXEC" => String::from("-ERR EXEC without MULTI\r\n"),
+        "ECHO" => return_string(&command[1]),
+        "PING" => String::from("+PONG\r\n"),
+        _ => String::from("+UNKNOWN\r\n"),
+    }
+}
+
+fn set(data: &mut HashMap<String, Value>, command: Vec<String>) -> String {
+    let mut val = Value {
+        content: Data::Str(command[2].clone()),
+        expiry: None,
+    };
+    if let Some(option) = command.get(3) {
+        if option.to_uppercase() == "PX" {
+            val.expiry = Some(Instant::now() + Duration::from_millis(command[4].parse().unwrap()));
+        }
+    }
+    data.insert(command[1].clone(), val);
+    String::from("+OK\r\n")
+}
+
+fn get(data: &HashMap<String, Value>, command: Vec<String>) -> String {
+    let val = data.get(&command[1]).cloned();
+    match &val {
+        Some(v) => match &v.content {
+            Data::Str(c) => {
+                let parsed = return_string(&c);
+                match v.expiry {
+                    Some(i) => {
+                        if Instant::now() > i {
+                            String::from("$-1\r\n")
+                        } else {
+                            parsed
+                        }
+                    }
+                    None => parsed,
+                }
+            }
+            _ => String::from("$-1\r\n"),
+        },
+        None => String::from("$-1\r\n"),
+    }
+}
+
+fn push(
+    data: &mut MutexGuard<HashMap<String, Value>>,
+    command: &Vec<String>,
+    append: bool,
+) -> String {
+    let entry = data.entry(command[1].clone()).or_insert(Value {
+        content: Data::List(vec![]),
+        expiry: None,
+    });
+    if let Data::List(list) = &mut entry.content {
+        for i in 2..command.len() {
+            if append {
+                list.insert(0, command[i].clone());
+            } else {
+                list.push(command[i].clone());
+            }
+        }
+        format!(":{}\r\n", { list.len() })
+    } else {
+        String::from("-WRONG TYPE\r\n")
+    }
+}
+
+fn lrange(data: &HashMap<String, Value>, command: Vec<String>) -> String {
+    if let Some(d) = &data.get(&command[1]) {
+        if let Data::List(list) = &d.content {
+            let len = i8::try_from(list.len()).unwrap();
+            let start = parse_index(command[2].parse().unwrap(), len, true);
+            let end = parse_index(command[3].parse().unwrap(), len, false);
+            if start <= end && start < len {
+                let mut arr = format!("*{}\r\n", cmp::min(end + 1, len) - start);
+                for i in start..cmp::min(end + 1, len) {
+                    arr += &return_string(list[i as usize].as_str());
+                }
+                arr
+            } else {
+                String::from("*0\r\n")
+            }
+        } else {
+            String::from("*0\r\n")
+        }
+    } else {
+        String::from("*0\r\n")
+    }
+}
+
+fn llen(data: &HashMap<String, Value>, command: Vec<String>) -> String {
+    let length = if let Some(res) = data.get(&command[1]) {
+        match &res.content {
+            Data::List(l) => l.len(),
+            _ => 0,
+        }
+    } else {
+        0
+    };
+    format!(":{length}\r\n")
+}
+
+fn lpop(data: &mut HashMap<String, Value>, command: Vec<String>) -> String {
+    match data.get_mut(&command[1]).map(|v| &mut v.content) {
+        Some(Data::List(l)) => {
+            if let Some(num) = &command.get(2) {
+                let num: usize = num.parse().unwrap();
+                let mut arr = format!("*{}\r\n", num);
+                for _ in 0..cmp::min(l.len(), num) {
+                    arr += &return_string(l.remove(0).as_str());
+                }
+                arr
+            } else {
+                let w = l.remove(0);
+                return_string(&w)
+            }
+        }
+        _ => String::from("$-1\r\n"),
+    }
+}
+
+async fn blpop(data: &Arc<Mutex<HashMap<String, Value>>>, command: Vec<String>) -> String {
+    let timeout: f64 = command.get(2).unwrap().parse().unwrap();
+    let mut sent = false;
+    let target = Instant::now() + Duration::from_secs_f64(timeout);
+    let mut arr = String::new();
+    while !sent && (timeout == 0.0 || Instant::now() < target) {
+        {
+            if let Some(res) = data.lock().unwrap().get_mut(&command[1])
+                && let Data::List(content) = &mut res.content
+                && content.len() > 0
+            {
+                sent = true;
+                arr = format!(
+                    "*2\r\n{}{}",
+                    return_string(&command[1]),
+                    return_string(&content.remove(0))
+                )
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await
+    }
+    if sent { arr } else { String::from("*-1\r\n") }
+}
+
+fn get_type(data: &HashMap<String, Value>, command: Vec<String>) -> String {
+    let entry = data.get(&command[1]);
+    String::from(if entry.is_none() {
+        "+none\r\n"
+    } else {
+        match entry.unwrap().content {
+            Data::List(_) => "+list\r\n",
+            Data::Str(_) => "+string\r\n",
+            Data::Stream(_) => "+stream\r\n",
+        }
+    })
+}
+
+fn xadd(data: &mut HashMap<String, Value>, command: Vec<String>) -> String {
+    let mut fields = Vec::new();
+    for i in 0..(command.len() - 2) / 2 {
+        fields.push((
+            String::from(&command[3 + i * 2]),
+            String::from(&command[4 + i * 2]),
+        ));
+    }
+    let mut new = Entry {
+        id: command[2].clone(),
+        fields,
+    };
+    let auto = command[2] == "*";
+    let timestamp: Vec<&str> = command[2].split('-').collect();
+    let first: u128 = if auto {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis()
+    } else {
+        timestamp[0].parse().unwrap()
+    };
+    if first == 0 && timestamp[1] == "0" {
+        String::from("-ERR The ID specified in XADD must be greater than 0-0\r\n")
+    } else {
+        let mut valid = true;
+        let time = if let Some(Value {
+            content: Data::Stream(val),
+            ..
+        }) = data.get_mut(&command[1])
+        {
+            let prev: Vec<u128> = val[val.len() - 1]
+                .id
+                .split('-')
+                .map(|e| e.parse().unwrap())
+                .collect();
+            let id = if auto || timestamp[1] == "*" {
+                format!(
+                    "{}-{}",
+                    first,
+                    if prev[0] == first { prev[1] + 1 } else { 0 }
+                )
+            } else {
+                command[2].clone()
+            };
+            new.id = id.clone();
+            let second: u128 = if auto {
+                0
+            } else {
+                id.split("-").collect::<Vec<&str>>()[1].parse().unwrap()
+            };
+            valid = !(first < prev[0] || (first == prev[0] && second <= prev[1]));
+            let t = new.id.clone();
+            if valid {
+                val.push(new);
+            }
+            t
+        } else {
+            new.id = format!(
+                "{}-{}",
+                first,
+                if auto {
+                    "0"
+                } else {
+                    if timestamp[1] == "*" {
+                        if first == 0 { "1" } else { "0" }
+                    } else {
+                        timestamp[1]
+                    }
+                }
+            );
+            let t = new.id.clone();
+            data.insert(
+                command[1].clone(),
+                Value {
+                    content: Data::Stream(vec![new]),
+                    expiry: None,
+                },
+            );
+            t
+        };
+        if valid {
+            return_string(&time)
+        } else {
+            String::from(
+                "-ERR The ID specified in XADD is equal or smaller than the target stream top item\r\n",
+            )
+        }
+    }
+}
+
+fn xrange(data: &HashMap<String, Value>, command: Vec<String>) -> String {
+    if let Some(Value {
+        content: Data::Stream(entries),
+        ..
+    }) = data.get(&command[1])
+    {
+        let (start, sequence) = parse_timestamp(&command[2]);
+        let (end, eseq) = if &command[3] == "+" {
+            (0, 0)
+        } else {
+            parse_timestamp(&command[3])
+        };
+        let entries: Vec<&Entry> = entries
+            .iter()
+            .filter(|e| {
+                let (first, seq) = parse_timestamp(&e.id);
+                start <= first
+                    && seq >= sequence
+                    && (&command[3] == "+"
+                        || end > first
+                        || (end == first && (eseq == 0 || eseq >= seq)))
+            })
+            .collect();
+        parse_stream(entries)
+    } else {
+        String::from("Missing stream entry")
+    }
+}
+
+async fn xread_block(data: &Arc<Mutex<HashMap<String, Value>>>, command: Vec<String>) -> String {
+    let timeout: u64 = command.get(2).unwrap().parse().unwrap();
+
+    let mut sent = false;
+    let target = Instant::now() + Duration::from_millis(timeout);
+    let mut arr = String::new();
+    let mut new_command = command[2..].to_vec();
+    {
+        let existing = data.lock().unwrap();
+        let half = new_command.len() / 2 + 1;
+        for i in 2..half {
+            if new_command[half + i - 2] == "$" {
+                new_command[half + i - 2] = if let Some(Value {
+                    content: Data::Stream(entries),
+                    ..
+                }) = existing.get(&new_command[i])
+                {
+                    entries.last().map(|e| e.id.clone()).unwrap()
+                } else {
+                    String::from("0-0")
+                }
+            }
+        }
+    }
+    while !sent && (timeout == 0 || Instant::now() < target) {
+        {
+            let existing = data.lock().unwrap();
+            let found = get_streams(&existing, &new_command);
+            if found.len() > 0 {
+                sent = true;
+                arr = found;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await
+    }
+    println!("{}", sent);
+    if sent { arr } else { String::from("*-1\r\n") }
+}
+
+fn incr(data: &mut HashMap<String, Value>, command: Vec<String>) -> String {
+    if let Some(val) = data.get_mut(&command[1]) {
+        match val.content.clone() {
+            Data::Str(v) => {
+                let r = v.parse::<i32>();
+                match r {
+                    Ok(n) => {
+                        val.content = Data::Str((n + 1).to_string());
+                        format!(":{}\r\n", { n + 1 })
+                    }
+                    Err(_) => String::from("-ERR value is not an integer or out of range\r\n"),
+                }
+            }
+            _ => String::from("-ERR value is not an integer or out of range\r\n"),
+        }
+    } else {
+        let val = Value {
+            content: Data::Str(String::from("1")),
+            expiry: None,
+        };
+        data.insert(command[1].clone(), val);
+        String::from(":1\r\n")
     }
 }
