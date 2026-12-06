@@ -409,6 +409,29 @@ async fn main() {
                                     stream.write_all("+UNKNOWN\r\n".as_bytes()).await.unwrap();
                                 }
                             },
+                            "INCR" => {
+                                let res = {
+                                    let mut existing = data.lock().unwrap();
+                                    if let Some(val) = existing.get_mut(&command[1]) {
+                                        match val.content.clone() {
+                                            Data::Str(v) => {
+                                                let num: i32 = v.parse().unwrap();
+                                                val.content = Data::Str((num + 1).to_string());
+                                                format!(":{}\r\n", { num + 1 })
+                                            }
+                                            _ => String::from("wrong type"),
+                                        }
+                                    } else {
+                                        let val = Value {
+                                            content: Data::Str(String::from("1")),
+                                            expiry: None,
+                                        };
+                                        existing.insert(command[1].clone(), val);
+                                        String::from(":1\r\n")
+                                    }
+                                };
+                                stream.write_all(res.as_bytes()).await.unwrap();
+                            }
                             "ECHO" => {
                                 stream
                                     .write_all(return_string(&command[1]).as_bytes())
