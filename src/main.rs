@@ -48,7 +48,6 @@ async fn main() {
                             break;
                         }
                         let command = parse_command(&buf).unwrap();
-                        println!("Command: {:?}", command);
                         match command[0].as_str() {
                             "SET" => {
                                 let mut val = Value {
@@ -310,7 +309,6 @@ async fn main() {
                                             );
                                             t
                                         };
-                                        println!("{}", time);
                                         if valid {
                                             return_string(&time)
                                         } else {
@@ -339,7 +337,6 @@ async fn main() {
                                             .iter()
                                             .filter(|e| {
                                                 let (first, seq) = parse_timestamp(&e.id);
-                                                println!("{} and {}", first, start);
                                                 start <= first
                                                     && seq >= sequence
                                                     && (&command[3] == "+"
@@ -355,41 +352,41 @@ async fn main() {
                                 };
                                 stream.write_all(res.as_bytes()).await.unwrap();
                             }
-                            "XREAD" => {
-                                if command[1].to_uppercase() == "STREAMS" {
+                            "XREAD" => match command[1].to_uppercase().as_str() {
+                                "STREAMS" => {
                                     let res = {
-                                        let mut valid = 0;
-                                        let half = command.len() / 2 + 1;
-                                        let mut parsed = String::from("");
-                                        for i in 2..half {
-                                            if let Some(Value {
-                                                content: Data::Stream(entries),
-                                                ..
-                                            }) = data.lock().unwrap().get(&command[i])
-                                            {
-                                                let (start, sequence) =
-                                                    parse_timestamp(&command[half + i - 2]);
-                                                let entries: Vec<&Entry> = entries
-                                                    .iter()
-                                                    .filter(|e| {
-                                                        let (first, seq) = parse_timestamp(&e.id);
-                                                        println!("{} and {}", first, start);
-                                                        start <= first && seq > sequence
-                                                    })
-                                                    .collect();
-                                                parsed = parsed
-                                                    + "*2\r\n"
-                                                    + &return_string(&command[i])
-                                                    + &parse_stream(entries);
-                                                valid += 1;
-                                            }
-                                        }
-                                        let temp = format!("*{}\r\n", valid);
-                                        temp + &parsed
+                                        let existing = data.lock().unwrap();
+                                        get_streams(&existing, &command)
                                     };
                                     stream.write_all(res.as_bytes()).await.unwrap();
                                 }
-                            }
+                                "BLOCK" => {
+                                    let timeout: u64 = command.get(2).unwrap().parse().unwrap();
+                                    let res = {
+                                        let mut sent = false;
+                                        let target =
+                                            Instant::now() + Duration::from_millis(timeout);
+                                        let mut arr = String::new();
+                                        while !sent && (timeout == 0 || Instant::now() < target) {
+                                            {
+                                                let existing = data.lock().unwrap();
+                                                let new_command = command[2..].to_vec();
+                                                let found = get_streams(&existing, &new_command);
+                                                if found.len() > 0 {
+                                                    sent = true;
+                                                    arr = found;
+                                                }
+                                            }
+                                            tokio::time::sleep(Duration::from_millis(10)).await
+                                        }
+                                        if sent { arr } else { String::from("*-1\r\n") }
+                                    };
+                                    stream.write_all(res.as_bytes()).await.unwrap();
+                                }
+                                _ => {
+                                    stream.write_all("+UNKNOWN\r\n".as_bytes()).await.unwrap();
+                                }
+                            },
                             "ECHO" => {
                                 stream
                                     .write_all(return_string(&command[1]).as_bytes())
@@ -491,5 +488,38 @@ fn parse_timestamp(timestamp: &str) -> (u128, u128) {
         )
     } else {
         (timestamp.parse().unwrap(), 0)
+    }
+}
+
+fn get_streams(existing: &HashMap<String, Value>, command: &Vec<String>) -> String {
+    let mut valid = 0;
+    let half = command.len() / 2 + 1;
+    let mut parsed = String::from("");
+    for i in 2..half {
+        if let Some(Value {
+            content: Data::Stream(entries),
+            ..
+        }) = existing.get(&command[i])
+        {
+            let (start, sequence) = parse_timestamp(&command[half + i - 2]);
+            let entries: Vec<&Entry> = entries
+                .iter()
+                .filter(|e| {
+                    let (first, seq) = parse_timestamp(&e.id);
+                    println!("{}{}{}{}", start, first, seq, sequence);
+                    first > start || (start == first && seq > sequence)
+                })
+                .collect();
+            if entries.len() > 0 {
+                parsed = parsed + "*2\r\n" + &return_string(&command[i]) + &parse_stream(entries);
+                valid += 1;
+            }
+        }
+    }
+    if valid > 0 {
+        let temp = format!("*{}\r\n", valid);
+        temp + &parsed
+    } else {
+        parsed
     }
 }
