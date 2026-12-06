@@ -56,3 +56,7 @@ Retrieve the type of the value corresponding to the `{key}` (`list`, `string`, o
 ### `XADD {stream} {id} [{key} {value}]`
 
 Append an entry to an existing `{stream}` or create a new `{stream}`, with the strictly increasing `{id}` timestamp that's either manually supplied or auto-generated. The entry's fields and their values are supplied by the `{key}`s and `{value}`s.
+
+### `XRANGE {stream} {start} {end}`
+
+Retrieve entries in the `{stream}` with an ID timestamp that's between the `{start}` and `{end}` timestamp-sequence inclusive bounds and display them as nested arrays. It starts from the stream's first entry if `{start}` is `-`, and ends at the last entry if `{end}` is `+`.
