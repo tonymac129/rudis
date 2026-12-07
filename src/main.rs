@@ -59,6 +59,9 @@ async fn main() {
                                         &exec_command(&data, command.to_owned(), &mut queued).await;
                                 }
                                 format!("*{}\r\n{}", num, outputs)
+                            } else if command[0] == "DISCARD" {
+                                queued.clear();
+                                String::from("+OK\r\n")
                             } else {
                                 queued.push(command);
                                 String::from("+QUEUED\r\n")
@@ -198,6 +201,7 @@ async fn exec_command(
             String::from("+OK\r\n")
         }
         "EXEC" => String::from("-ERR EXEC without MULTI\r\n"),
+        "DISCARD" => String::from("-ERR DISCARD without MULTI\r\n"),
         "ECHO" => return_string(&command[1]),
         "PING" => String::from("+PONG\r\n"),
         _ => String::from("+UNKNOWN\r\n"),
